@@ -211,13 +211,17 @@ func SARIF(w io.Writer, r Report) error {
 		if f.Container != "" {
 			name += "/" + f.Container
 		}
+		uri := f.Source
+		if uri == "" {
+			uri = r.Source
+		}
 		results = append(results, sarifResult{
 			RuleID:  f.Rule,
 			Level:   sarifLevel(f.Severity),
 			Message: sarifMessage{Text: name + ": " + f.Message},
 			Locations: []sarifLocation{{
 				PhysicalLocation: sarifPhysical{
-					ArtifactLocation: sarifArtifact{URI: r.Source},
+					ArtifactLocation: sarifArtifact{URI: uri},
 					Region:           sarifRegion{StartLine: 1},
 				},
 				LogicalLocations: []sarifLogical{{FullyQualifiedName: name, Kind: "object"}},

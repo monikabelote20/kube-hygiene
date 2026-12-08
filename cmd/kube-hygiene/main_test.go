@@ -21,7 +21,7 @@ func TestRunReportsFindingsFromStdin(t *testing.T) {
 	if !strings.Contains(out.String(), "Deployment/shop/api  [api]  missing requests.cpu") {
 		t.Errorf("unexpected output:\n%s", out.String())
 	}
-	if !strings.Contains(out.String(), "1 workloads checked, 4 findings (1 error, 3 warning)") {
+	if !strings.Contains(out.String(), "1 workloads checked, 5 findings (1 error, 3 warning, 1 info)") {
 		t.Errorf("missing summary line:\n%s", out.String())
 	}
 }
@@ -126,5 +126,49 @@ func TestIgnoreAnnotationIsReported(t *testing.T) {
 
 	if code != 0 || !strings.Contains(out.String(), "0 findings") || !strings.Contains(out.String(), "suppressed") {
 		t.Errorf("code=%d output:\n%s", code, out.String())
+	}
+}
+
+func TestRunReadsDirectoriesAndRepeatedFlags(t *testing.T) {
+	dir := t.TempDir()
+	deploy := `{"kind":"Deployment","metadata":{"name":"api","namespace":"shop"},
+"spec":{"replicas":1,"template":{"spec":{"containers":[{"name":"api","image":"shop/api:1"}]}}}}`
+	if err := os.WriteFile(dir+"/api.json", []byte(deploy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	other := t.TempDir() + "/debug.json"
+	if err := os.WriteFile(other, []byte(privilegedPod), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut bytes.Buffer
+
+	code := run([]string{"-f", dir, "-f", other, "-format", "json"}, strings.NewReader(""), &out, &errOut)
+
+	if code != 0 {
+		t.Fatalf("exit code %d, stderr: %s", code, errOut.String())
+	}
+	var report struct {
+		Workloads int `json:"workloads"`
+		Findings  []struct {
+			Rule   string `json:"rule"`
+			Source string `json:"source"`
+		} `json:"findings"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &report); err != nil {
+		t.Fatal(err)
+	}
+	if report.Workloads != 2 {
+		t.Fatalf("workloads = %d, want 2", report.Workloads)
+	}
+	sources := map[string]bool{}
+	sawSingle := false
+	for _, f := range report.Findings {
+		sources[f.Source] = true
+		if f.Rule == "single-replica" {
+			sawSingle = true
+		}
+	}
+	if !sources[dir+"/api.json"] || !sources[other] || !sawSingle {
+		t.Errorf("findings should name both files and include single-replica: %+v", report.Findings)
 	}
 }

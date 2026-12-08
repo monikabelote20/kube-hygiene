@@ -79,6 +79,11 @@ type Resources struct {
 type Workload struct {
 	Object  Object
 	PodSpec PodSpec
+	// Replicas is set for Deployments, StatefulSets and ReplicaSets (Kubernetes
+	// defaults it to 1 when omitted) and nil for every other kind.
+	Replicas *int32
+	// Source is the file the workload was read from ("stdin" for standard input).
+	Source string
 }
 
 // Ref returns "Kind/namespace/name" for messages.
@@ -135,7 +140,11 @@ func Workloads(objects []Object) ([]Workload, error) {
 			return nil, fmt.Errorf("%s/%s: %w", obj.Kind, obj.Metadata.Name, err)
 		}
 		if ok {
-			out = append(out, Workload{Object: obj, PodSpec: spec})
+			replicas, err := replicaCount(obj)
+			if err != nil {
+				return nil, fmt.Errorf("%s/%s: %w", obj.Kind, obj.Metadata.Name, err)
+			}
+			out = append(out, Workload{Object: obj, PodSpec: spec, Replicas: replicas})
 		}
 	}
 	return out, nil
@@ -170,4 +179,25 @@ func podSpec(obj Object) (PodSpec, bool, error) {
 	default:
 		return spec, false, nil
 	}
+}
+
+// replicaCount returns spec.replicas for kinds that have it, defaulting to 1 as
+// the API server does.
+func replicaCount(obj Object) (*int32, error) {
+	switch obj.Kind {
+	case "Deployment", "StatefulSet", "ReplicaSet":
+	default:
+		return nil, nil
+	}
+	var s struct {
+		Replicas *int32 `json:"replicas"`
+	}
+	if err := json.Unmarshal(obj.Spec, &s); err != nil {
+		return nil, err
+	}
+	if s.Replicas == nil {
+		one := int32(1)
+		return &one, nil
+	}
+	return s.Replicas, nil
 }

@@ -2,8 +2,6 @@
 
 [![ci](https://github.com/monikabelote20/kube-hygiene/actions/workflows/ci.yml/badge.svg)](https://github.com/monikabelote20/kube-hygiene/actions/workflows/ci.yml)
 
-_Built and maintained with an AI coding agent (Claude, by Anthropic) under the direction of [@monikabelote20](https://github.com/monikabelote20)._
-
 A small, zero-dependency Go CLI that lints Kubernetes workloads for reliability and security gaps.
 
 It reads the JSON that `kubectl get -o json` prints, so it works against a live cluster without
@@ -12,19 +10,29 @@ needing cluster credentials of its own, and against JSON manifests in CI.
 ```bash
 kubectl get deploy,sts,ds,cronjob -A -o json | kube-hygiene
 kube-hygiene -f rendered.json -format json
+kube-hygiene -f manifests/ -f extra.json      # directories and repeated -f
 ```
 
 ```
-warning  image-tag    CronJob/ops/backup               [backup]  image bitnami/kubectl:latest uses the :latest tag
-error    privileged   CronJob/ops/backup               [backup]  allowPrivilegeEscalation is not false
-warning  resources    CronJob/ops/backup               [backup]  missing requests.memory, limits.memory
-warning  run-as-root  CronJob/ops/backup               [backup]  may run as root: set runAsNonRoot: true or a non-zero runAsUser
-error    host-access  DaemonSet/monitoring/node-agent            volume "proc" mounts host path /proc
-warning  resources    Deployment/shop/api              [api]     missing requests.cpu, limits.memory
-warning  probes       Deployment/shop/worker           [worker]  missing livenessProbe
+warning  image-tag       CronJob/ops/backup               [backup]  image bitnami/kubectl:latest uses the :latest tag
+error    privileged      CronJob/ops/backup               [backup]  allowPrivilegeEscalation is not false
+warning  resources       CronJob/ops/backup               [backup]  missing requests.memory, limits.memory
+warning  run-as-root     CronJob/ops/backup               [backup]  may run as root: set runAsNonRoot: true or a non-zero runAsUser
+error    host-access     DaemonSet/monitoring/node-agent            volume "proc" mounts host path /proc
+warning  resources       Deployment/shop/api              [api]     missing requests.cpu, limits.memory
+info     single-replica  Deployment/shop/api                        runs a single replica; a node drain or rollout makes it unavailable
+warning  probes          Deployment/shop/worker           [worker]  missing livenessProbe
+info     single-replica  Deployment/shop/worker                     runs a single replica; a node drain or rollout makes it unavailable
 
-14 workloads checked, 7 findings (2 error, 5 warning)
+14 workloads checked, 9 findings (2 error, 5 warning, 2 info)
 ```
+
+## Input
+
+`-f` takes a file or a directory and can be repeated. Directories are searched recursively for
+`*.json` files, read in lexical order. With no `-f`, input comes from stdin. Every finding records
+the file it came from (`source` in JSON output, the artifact location in SARIF), so code scanning
+alerts land on the right file.
 
 ## Output formats
 
@@ -52,6 +60,7 @@ tracked across runs instead of reappearing as new.
 | `run-as-root` | warning | Containers set `runAsNonRoot: true` or a non-zero `runAsUser` (container level, or inherited from the pod). `runAsUser: 0` is reported explicitly. |
 | `privileged` | error | Containers are not `privileged` and set `allowPrivilegeEscalation: false` (it defaults to true when unset). |
 | `host-access` | error | Pods don't mount `hostPath` volumes or use `hostNetwork`. |
+| `single-replica` | info | Deployments, StatefulSets and ReplicaSets run more than one replica (an omitted `replicas` counts as 1). |
 
 Supported kinds: Pod, Deployment, StatefulSet, DaemonSet, ReplicaSet, Job, CronJob. Other objects
 in the input are ignored.
@@ -99,3 +108,7 @@ make lint   # go vet + gofmt check
 ## License
 
 MIT
+
+---
+
+_Built by AI agent._

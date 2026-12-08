@@ -21,6 +21,16 @@ import (
 
 var version = "dev"
 
+// pathList collects repeated -f flags.
+type pathList []string
+
+func (p *pathList) String() string { return strings.Join(*p, ",") }
+
+func (p *pathList) Set(v string) error {
+	*p = append(*p, v)
+	return nil
+}
+
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
@@ -28,7 +38,8 @@ func main() {
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("kube-hygiene", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	file := fs.String("f", "-", "JSON file to read (- for stdin)")
+	var paths pathList
+	fs.Var(&paths, "f", "JSON file or directory to read; repeatable (default: stdin)")
 	format := fs.String("format", "text", "output format: "+strings.Join(output.Formats, ", "))
 	minSeverity := fs.String("min-severity", "info", "hide findings below this severity: info, warning, error")
 	failOn := fs.String("fail-on", "none", "exit 1 if any finding is at or above: none, info, warning, error")
@@ -54,26 +65,14 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 	}
 
-	in, source := stdin, "stdin"
-	if *file != "-" {
-		f, err := os.Open(*file)
-		if err != nil {
-			fmt.Fprintln(stderr, "error:", err)
-			return 2
-		}
-		defer f.Close()
-		in, source = f, *file
-	}
-
-	objects, err := manifest.Decode(in)
+	workloads, err := manifest.Load(paths, stdin)
 	if err != nil {
 		fmt.Fprintln(stderr, "error:", err)
 		return 2
 	}
-	workloads, err := manifest.Workloads(objects)
-	if err != nil {
-		fmt.Fprintln(stderr, "error:", err)
-		return 2
+	source := "stdin"
+	if len(paths) == 1 {
+		source = paths[0]
 	}
 
 	enabled := rules.Default()

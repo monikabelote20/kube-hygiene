@@ -18,6 +18,7 @@ type Finding struct {
 	Workload  string   `json:"workload"`
 	Container string   `json:"container,omitempty"`
 	Message   string   `json:"message"`
+	Source    string   `json:"source,omitempty"`
 }
 
 // Rule inspects a workload and reports findings.
@@ -39,6 +40,7 @@ func Default() []Rule {
 		RunAsRoot{},
 		Privileged{},
 		HostAccess{},
+		SingleReplica{},
 	}
 }
 
@@ -88,6 +90,9 @@ func Evaluate(rules []Rule, workloads []manifest.Workload, minSeverity Severity)
 			}
 			for _, f := range found {
 				f.Severity = r.Severity()
+				if f.Source == "" {
+					f.Source = w.Source
+				}
 				res.Findings = append(res.Findings, f)
 			}
 		}
