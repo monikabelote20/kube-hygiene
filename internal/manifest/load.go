@@ -12,7 +12,8 @@ import (
 
 // Load reads workloads from each path. "-" reads stdin, a directory means
 // every *.json file below it (in lexical order), anything else is a file.
-// Each workload records the file it came from.
+// Each workload records the file it came from. PodDisruptionBudgets from any
+// of the inputs are matched against workloads from all of them.
 func Load(paths []string, stdin io.Reader) ([]Workload, error) {
 	if len(paths) == 0 {
 		paths = []string{"-"}
@@ -22,13 +23,16 @@ func Load(paths []string, stdin io.Reader) ([]Workload, error) {
 		return nil, err
 	}
 	var all []Workload
+	var budgets []DisruptionBudget
 	for _, path := range files {
-		ws, err := loadOne(path, stdin)
+		ws, bs, err := loadOne(path, stdin)
 		if err != nil {
 			return nil, err
 		}
 		all = append(all, ws...)
+		budgets = append(budgets, bs...)
 	}
+	AttachBudgets(all, budgets)
 	return all, nil
 }
 
@@ -69,26 +73,30 @@ func expand(paths []string) ([]string, error) {
 	return out, nil
 }
 
-func loadOne(path string, stdin io.Reader) ([]Workload, error) {
+func loadOne(path string, stdin io.Reader) ([]Workload, []DisruptionBudget, error) {
 	in, source := stdin, "stdin"
 	if path != "-" {
 		f, err := os.Open(path)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		defer f.Close()
 		in, source = f, path
 	}
 	objects, err := Decode(in)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", source, err)
+		return nil, nil, fmt.Errorf("%s: %w", source, err)
 	}
 	ws, err := Workloads(objects)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", source, err)
+		return nil, nil, fmt.Errorf("%s: %w", source, err)
+	}
+	budgets, err := Budgets(objects)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%s: %w", source, err)
 	}
 	for i := range ws {
 		ws[i].Source = source
 	}
-	return ws, nil
+	return ws, budgets, nil
 }

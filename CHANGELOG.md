@@ -9,6 +9,10 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html) once i
 
 ### Added
 
+- `pdb-missing` rule (`warning`): Deployments and StatefulSets with two or more replicas that no
+  PodDisruptionBudget in their namespace selects. Budgets are read from every input file and matched
+  with full label selector semantics (`matchLabels`, `In`, `NotIn`, `Exists`, `DoesNotExist`).
+- Pod template labels are now kept for every workload kind.
 - `-f` accepts directories (searched recursively for `*.json`, in lexical order) and can be
   repeated; every finding records its source file.
 - `single-replica` rule (`info`): Deployments, StatefulSets and ReplicaSets with one replica, or

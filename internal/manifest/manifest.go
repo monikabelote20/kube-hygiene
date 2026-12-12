@@ -84,6 +84,12 @@ type Workload struct {
 	Replicas *int32
 	// Source is the file the workload was read from ("stdin" for standard input).
 	Source string
+	// TemplateLabels are the labels its pods get (the object's own labels for a Pod).
+	TemplateLabels map[string]string
+	// Budgets names the PodDisruptionBudgets that select its pods (see AttachBudgets).
+	Budgets []string
+	// BudgetsInInput is true when the input contained any PodDisruptionBudget.
+	BudgetsInInput bool
 }
 
 // Ref returns "Kind/namespace/name" for messages.
@@ -135,7 +141,7 @@ func Decode(r io.Reader) ([]Object, error) {
 func Workloads(objects []Object) ([]Workload, error) {
 	var out []Workload
 	for _, obj := range objects {
-		spec, ok, err := podSpec(obj)
+		spec, labels, ok, err := podSpec(obj)
 		if err != nil {
 			return nil, fmt.Errorf("%s/%s: %w", obj.Kind, obj.Metadata.Name, err)
 		}
@@ -144,40 +150,46 @@ func Workloads(objects []Object) ([]Workload, error) {
 			if err != nil {
 				return nil, fmt.Errorf("%s/%s: %w", obj.Kind, obj.Metadata.Name, err)
 			}
-			out = append(out, Workload{Object: obj, PodSpec: spec, Replicas: replicas})
+			out = append(out, Workload{Object: obj, PodSpec: spec, Replicas: replicas, TemplateLabels: labels})
 		}
 	}
 	return out, nil
 }
 
-func podSpec(obj Object) (PodSpec, bool, error) {
+// podTemplate is a pod template: the labels its pods get and their spec.
+type podTemplate struct {
+	Metadata struct {
+		Labels map[string]string `json:"labels"`
+	} `json:"metadata"`
+	Spec PodSpec `json:"spec"`
+}
+
+// podSpec returns the pod spec and pod labels for kinds that run pods.
+func podSpec(obj Object) (PodSpec, map[string]string, bool, error) {
 	var spec PodSpec
 	switch obj.Kind {
 	case "Pod":
 		err := json.Unmarshal(obj.Spec, &spec)
-		return spec, err == nil, err
+		return spec, obj.Metadata.Labels, err == nil, err
 	case "Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "Job":
 		var s struct {
-			Template struct {
-				Spec PodSpec `json:"spec"`
-			} `json:"template"`
+			Template podTemplate `json:"template"`
 		}
 		err := json.Unmarshal(obj.Spec, &s)
-		return s.Template.Spec, err == nil, err
+		return s.Template.Spec, s.Template.Metadata.Labels, err == nil, err
 	case "CronJob":
 		var s struct {
 			JobTemplate struct {
 				Spec struct {
-					Template struct {
-						Spec PodSpec `json:"spec"`
-					} `json:"template"`
+					Template podTemplate `json:"template"`
 				} `json:"spec"`
 			} `json:"jobTemplate"`
 		}
 		err := json.Unmarshal(obj.Spec, &s)
-		return s.JobTemplate.Spec.Template.Spec, err == nil, err
+		t := s.JobTemplate.Spec.Template
+		return t.Spec, t.Metadata.Labels, err == nil, err
 	default:
-		return spec, false, nil
+		return spec, nil, false, nil
 	}
 }
 

@@ -41,6 +41,7 @@ func Default() []Rule {
 		Privileged{},
 		HostAccess{},
 		SingleReplica{},
+		PDBMissing{},
 	}
 }
 

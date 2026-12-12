@@ -16,7 +16,7 @@ drain. It needs no cluster credentials of its own, runs in milliseconds, and fit
 exit codes and SARIF output for GitHub code scanning.
 
 ```text
-$ kubectl get deploy,sts,ds,cronjob -A -o json | kube-hygiene
+$ kubectl get deploy,sts,ds,cronjob,pdb -A -o json | kube-hygiene
 warning  image-tag       CronJob/ops/backup               [backup]  image bitnami/kubectl:latest uses the :latest tag
 error    privileged      CronJob/ops/backup               [backup]  allowPrivilegeEscalation is not false
 warning  resources       CronJob/ops/backup               [backup]  missing requests.memory, limits.memory
@@ -66,8 +66,11 @@ runs.
 
 ## Features
 
-- **Seven rules** for the gaps that cause the most incidents: resources, image tags, probes,
-  root users, privileged containers, host access and single replicas.
+- **Eight rules** for the gaps that cause the most incidents: resources, image tags, probes,
+  root users, privileged containers, host access, single replicas and multi-replica workloads
+  with no PodDisruptionBudget.
+- **PodDisruptionBudget matching** across all inputs, with full label selector support
+  (`matchLabels` and every `matchExpressions` operator), scoped by namespace.
 - **Three severities** (`info`, `warning`, `error`) with `-min-severity` to hide noise and
   `-fail-on` to choose what blocks a pipeline.
 - **Works on live clusters and on files**: pipe `kubectl get -o json` in, or point `-f` at JSON
@@ -87,7 +90,10 @@ flowchart LR
     A["kubectl get ... -o json<br/>(stdin)"] --> D
     B["-f file.json<br/>-f dir/"] --> D
     D["Decode<br/>List, single object or<br/>concatenated documents"] --> W["Extract pod templates<br/>Pod, Deployment, StatefulSet,<br/>DaemonSet, ReplicaSet, Job, CronJob"]
-    W --> R["Run rules<br/>per workload and container"]
+    D --> PDB["Collect PodDisruptionBudgets<br/>from every input"]
+    W --> MATCH["Match budgets to pod labels<br/>per namespace"]
+    PDB --> MATCH
+    MATCH --> R["Run rules<br/>per workload and container"]
     R --> S{"Ignore annotation?"}
     S -->|"yes"| X["Counted as suppressed"]
     S -->|"no"| F["Filter by -min-severity"]
@@ -100,8 +106,9 @@ flowchart LR
 1. **Decode.** Input can be a `List` (what `kubectl get` prints for several objects), a single
    object, or several JSON documents one after another. Every object keeps the file it came from.
 2. **Extract.** For each supported kind, the pod template is pulled out (for a CronJob, from
-   `spec.jobTemplate.spec.template`), along with the replica count where it applies. Other kinds,
-   such as Services and ConfigMaps, are skipped.
+   `spec.jobTemplate.spec.template`), along with its pod labels and the replica count where it
+   applies. PodDisruptionBudgets from every input file are matched against those labels within the
+   same namespace. Other kinds, such as Services and ConfigMaps, are skipped.
 3. **Evaluate.** Each rule looks at the workload and each of its containers and returns findings
    with a rule ID, severity, workload reference (`Kind/namespace/name`), container and message.
 4. **Suppress and filter.** Rules listed in the workload's `kube-hygiene.io/ignore` annotation are
@@ -120,6 +127,7 @@ flowchart LR
 | `privileged` | error | Containers are not `privileged` and set `allowPrivilegeEscalation: false` (it defaults to `true` when unset) | Privileged containers have full access to the host |
 | `host-access` | error | Pods don't mount `hostPath` volumes or use `hostNetwork` | Host mounts and host networking break the isolation between pod and node |
 | `single-replica` | info | Deployments, StatefulSets and ReplicaSets run more than one replica (an omitted `replicas` counts as 1) | One replica means downtime on every node drain, eviction or rollout |
+| `pdb-missing` | warning | Deployments and StatefulSets with two or more replicas are selected by a PodDisruptionBudget in their namespace | Without a budget, a node drain during an upgrade can evict every replica at once |
 
 ### Rule details
 
@@ -138,10 +146,20 @@ not override it.
 dev environments, run one replica on purpose. Use `-min-severity warning` to hide it, or the ignore
 annotation for specific workloads.
 
+**`pdb-missing`** matches each budget's selector against the workload's pod template labels, the
+same way the eviction API does: every `matchLabels` pair and every `matchExpressions` requirement
+(`In`, `NotIn`, `Exists`, `DoesNotExist`) must hold, an empty selector selects every pod in the
+namespace, and a budget with no selector selects none. Budgets can come from any input file, so a
+directory with deployments and budgets in separate files works. If the input contains no
+PodDisruptionBudgets at all, the message says so: add `pdb` to the kinds you pass to
+`kubectl get`, or the rule can't see the budgets you already have. Single-replica workloads are
+left to `single-replica`, since no budget can keep one pod available through an eviction.
+
 ### Supported kinds
 
-Pod, Deployment, StatefulSet, DaemonSet, ReplicaSet, Job and CronJob. Anything else in the input is
-ignored, so you can pipe in `kubectl get all -A -o json` without filtering first.
+Pod, Deployment, StatefulSet, DaemonSet, ReplicaSet, Job and CronJob are linted.
+PodDisruptionBudgets are read for `pdb-missing`. Anything else in the input is ignored, so you can
+pipe in `kubectl get all,pdb -A -o json` without filtering first.
 
 ## Installation
 
@@ -188,8 +206,8 @@ kube-hygiene [-f FILE|DIR ...] [-format text|json|sarif]
 ### Examples
 
 ```bash
-# everything running in the cluster
-kubectl get deploy,sts,ds,cronjob,job -A -o json | kube-hygiene
+# everything running in the cluster, with budgets so pdb-missing can match them
+kubectl get deploy,sts,ds,cronjob,job,pdb -A -o json | kube-hygiene
 
 # one namespace, only warnings and errors
 kubectl get deploy,sts -n shop -o json | kube-hygiene -min-severity warning
@@ -356,7 +374,8 @@ kube-hygiene/
 │   └── main.go          # flags, exit codes, wiring
 ├── internal/
 │   ├── manifest/
-│   │   ├── manifest.go  # decoding, pod template extraction, replica counts
+│   │   ├── manifest.go  # decoding, pod template extraction, labels, replica counts
+│   │   ├── budget.go    # PodDisruptionBudgets and label selector matching
 │   │   └── load.go      # files, directories, repeated -f, stdin
 │   ├── rules/
 │   │   ├── rules.go     # Rule interface, Default(), Evaluate(), ignore annotation
@@ -365,7 +384,8 @@ kube-hygiene/
 │   │   ├── imagetag.go
 │   │   ├── probes.go
 │   │   ├── security.go  # run-as-root, privileged, host-access
-│   │   └── replicas.go  # single-replica
+│   │   ├── replicas.go  # single-replica
+│   │   └── pdb.go       # pdb-missing
 │   └── output/
 │       └── output.go    # text, JSON and SARIF writers
 ├── Makefile
@@ -413,10 +433,11 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the full checklist.
 
 Planned work, roughly in order:
 
-- [ ] Rule: multi-replica Deployments without a PodDisruptionBudget
 - [ ] Composite GitHub Action wrapper
 - [ ] Rule: HA workloads without topology spread constraints or pod anti-affinity
 - [ ] Rule: limit-to-request ratio above 4
+- [ ] Rule: PodDisruptionBudgets that block every eviction (`maxUnavailable: 0`, or `minAvailable`
+      equal to the replica count)
 - [ ] Release workflow with cross-compiled binaries and checksums
 - [ ] Config file for enabling, disabling and re-grading rules
 - [ ] Baseline file, so CI fails only on findings that are not in the baseline
