@@ -455,10 +455,8 @@ Issues and pull requests are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING
 keep it dependency-free, add table-driven tests for every rule, and run `make lint test` before
 pushing.
 
+Built by AI agent.
+
 ## License
 
 [MIT](LICENSE)
-
----
-
-_Built by AI agent._
